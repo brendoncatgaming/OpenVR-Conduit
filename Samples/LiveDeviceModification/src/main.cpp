@@ -16,9 +16,11 @@
 
 static const double POS_MAX_METERS = 0.3;
 static const double ROT_MAX_DEGREES = 45.0;
+static const double JITTER_SEC = 0.05;
+static const double MIN_SEND_INTERVAL_SEC = 0.008;
+static const bool CONSTANT_GLITCH = true;
 static const double GLITCH_MIN_SEC = 0.15, GLITCH_MAX_SEC = 0.9;
 static const double QUIET_MIN_SEC = 0.5, QUIET_MAX_SEC = 4.0;
-static const double JITTER_SEC = 0.05;
 
 using Clock = std::chrono::steady_clock;
 
@@ -37,6 +39,7 @@ public:
             if (it != states.end() && it->second.overridden) {
                 sender.setUseOverriddenDevicePose(idx, false);
                 it->second.overridden = false;
+                it->second.hasSent = false;
             }
             return;
         }
@@ -59,7 +62,16 @@ public:
             for (int i = 0; i < 3; i++) out.vecPosition[i] += st.dp[i];
             out.qRotation = mul(st.dq, base.qRotation);
         }
+
+        if (st.hasSent) {
+            if (now - st.lastSend < secs(MIN_SEND_INTERVAL_SEC)) return;
+            if (samePose(out, st.lastOut)) return;
+        }
+
         sender.setOverriddenDevicePose(idx, out);
+        st.lastOut = out;
+        st.lastSend = now;
+        st.hasSent = true;
         if (!st.overridden) {
             sender.setUseOverriddenDevicePose(idx, true);
             st.overridden = true;
@@ -87,10 +99,13 @@ private:
         bool init = false;
         bool overridden = false;
         bool glitching = false;
+        bool hasSent = false;
         Clock::time_point nextToggle{};
         Clock::time_point nextJitter{};
+        Clock::time_point lastSend{};
         double dp[3] = {0, 0, 0};
         DeviceQuaternion dq;
+        DevicePose lastOut;
     };
 
     DeviceStateCommandSender& sender;
@@ -98,6 +113,13 @@ private:
     std::unordered_map<uint32_t, State> states;
 
     double uni(double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); }
+
+    static bool samePose(const DevicePose& a, const DevicePose& b) {
+        return a.vecPosition[0] == b.vecPosition[0] && a.vecPosition[1] == b.vecPosition[1] &&
+               a.vecPosition[2] == b.vecPosition[2] && a.qRotation.w == b.qRotation.w &&
+               a.qRotation.x == b.qRotation.x && a.qRotation.y == b.qRotation.y &&
+               a.qRotation.z == b.qRotation.z;
+    }
 
     static DeviceQuaternion mul(const DeviceQuaternion& a, const DeviceQuaternion& b) {
         DeviceQuaternion r;
@@ -123,18 +145,22 @@ private:
     }
 
     void update(State& st, Clock::time_point now) {
-        if (!st.init) {
-            st.init = true;
-            st.nextToggle = now + secs(uni(QUIET_MIN_SEC, QUIET_MAX_SEC));
-        }
-        if (now >= st.nextToggle) {
-            if (st.glitching) {
-                st.glitching = false;
+        if (CONSTANT_GLITCH) {
+            st.glitching = true;
+        } else {
+            if (!st.init) {
+                st.init = true;
                 st.nextToggle = now + secs(uni(QUIET_MIN_SEC, QUIET_MAX_SEC));
-            } else {
-                st.glitching = true;
-                st.nextToggle = now + secs(uni(GLITCH_MIN_SEC, GLITCH_MAX_SEC));
-                st.nextJitter = now;
+            }
+            if (now >= st.nextToggle) {
+                if (st.glitching) {
+                    st.glitching = false;
+                    st.nextToggle = now + secs(uni(QUIET_MIN_SEC, QUIET_MAX_SEC));
+                } else {
+                    st.glitching = true;
+                    st.nextToggle = now + secs(uni(GLITCH_MIN_SEC, GLITCH_MAX_SEC));
+                    st.nextJitter = now;
+                }
             }
         }
         if (st.glitching && now >= st.nextJitter) {

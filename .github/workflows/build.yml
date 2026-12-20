@@ -6,6 +6,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
+      - name: Rebuild MinHook
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/TsudaKazuki/minhook.git mh
+          cmake -S mh -B mh\build -A x64
+          cmake --build mh\build --config Release
+          $lib = Get-ChildItem mh\build -Recurse -Filter *.lib | Select-Object -First 1
+          Copy-Item $lib.FullName Driver\lib\libMinHook.x64Release.lib -Force
       - run: msbuild Driver\ControllerHookerDriver.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=${{ github.workspace }}\
       - uses: actions/upload-artifact@v4
         with:

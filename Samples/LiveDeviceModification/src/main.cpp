@@ -15,11 +15,11 @@
 #include <unordered_map>
 
 static const double HMD_POS_MAX_METERS = 0.3;
-static const double HMD_ROT_MAX_DEGREES = 120.0;
+static const double HMD_ROT_MAX_DEGREES = 360.0;
 static const double CTRL_RADIUS_MIN_METERS = 0.25;
 static const double CTRL_RADIUS_MAX_METERS = 0.8;
 static const double CTRL_VERTICAL_SCALE = 0.7;
-static const double CTRL_ROT_MAX_DEGREES = 180.0;
+static const double CTRL_ROT_MAX_DEGREES = 360.0;
 static const double JITTER_SEC = 0.05;
 static const double MIN_SEND_INTERVAL_SEC = 0.008;
 

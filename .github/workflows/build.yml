@@ -5,7 +5,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: microsoft/setup-msbuild@v2
       - name: Rebuild MinHook
         shell: pwsh
         run: |
@@ -15,11 +14,10 @@ jobs:
           $lib = Get-ChildItem mh\build -Recurse -Filter *.lib | Select-Object -First 1
           Copy-Item $lib.FullName Driver\lib\libMinHook.x64Release.lib -Force
       - run: msbuild Driver\ControllerHookerDriver.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=${{ github.workspace }}\
+      - run: msbuild Samples\LiveDeviceModification\LiveDeviceModification.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=${{ github.workspace }}\
       - uses: actions/upload-artifact@v4
         with:
           name: conduit-build
           path: |
-            **/*.dll
-            **/*.exe
-            **/*.vrdrivermanifest
-            **/*.lib
+            Build
+            Samples/Build

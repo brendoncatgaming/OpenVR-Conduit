@@ -9,7 +9,7 @@ jobs:
       - name: Rebuild MinHook
         shell: pwsh
         run: |
-          git clone --depth 1 https://github.com/TsudaKazuki/minhook.git mh
+          git clone --depth 1 https://github.com/TsudaKageyu/minhook.git mh
           cmake -S mh -B mh\build -A x64
           cmake --build mh\build --config Release
           $lib = Get-ChildItem mh\build -Recurse -Filter *.lib | Select-Object -First 1

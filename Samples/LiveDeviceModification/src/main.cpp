@@ -14,13 +14,14 @@
 #include <thread>
 #include <unordered_map>
 
-static const double POS_MAX_METERS = 0.3;
-static const double ROT_MAX_DEGREES = 45.0;
+static const double HMD_POS_MAX_METERS = 0.3;
+static const double HMD_ROT_MAX_DEGREES = 120.0;
+static const double CTRL_RADIUS_MIN_METERS = 0.25;
+static const double CTRL_RADIUS_MAX_METERS = 0.8;
+static const double CTRL_VERTICAL_SCALE = 0.7;
+static const double CTRL_ROT_MAX_DEGREES = 180.0;
 static const double JITTER_SEC = 0.05;
 static const double MIN_SEND_INTERVAL_SEC = 0.008;
-static const bool CONSTANT_GLITCH = true;
-static const double GLITCH_MIN_SEC = 0.15, GLITCH_MAX_SEC = 0.9;
-static const double QUIET_MIN_SEC = 0.5, QUIET_MAX_SEC = 4.0;
 
 using Clock = std::chrono::steady_clock;
 
@@ -35,6 +36,7 @@ public:
 
     void DevicePoseChanged(uint32_t idx, DevicePose oldPose, DevicePose newPose) override {
         if (!enabled.load()) {
+            headValid = false;
             auto it = states.find(idx);
             if (it != states.end() && it->second.overridden) {
                 sender.setUseOverriddenDevicePose(idx, false);
@@ -46,7 +48,9 @@ public:
         vr::IVRSystem* sys = vr::VRSystem();
         if (!sys) return;
         auto cls = sys->GetTrackedDeviceClass(idx);
-        if (cls != vr::TrackedDeviceClass_HMD && cls != vr::TrackedDeviceClass_Controller) return;
+        bool isHmd = (cls == vr::TrackedDeviceClass_HMD);
+        bool isCtrl = (cls == vr::TrackedDeviceClass_Controller);
+        if (!isHmd && !isCtrl) return;
         if (!newPose.poseIsValid) return;
 
         DevicePose base = newPose;
@@ -55,12 +59,20 @@ public:
 
         auto now = Clock::now();
         State& st = states[idx];
+        st.controller = isCtrl;
         update(st, now);
 
         DevicePose out = base;
-        if (st.glitching) {
+        if (isCtrl && headValid) {
+            for (int i = 0; i < 3; i++) out.vecPosition[i] = headPos[i] + st.dp[i];
+        } else {
             for (int i = 0; i < 3; i++) out.vecPosition[i] += st.dp[i];
-            out.qRotation = mul(st.dq, base.qRotation);
+        }
+        out.qRotation = mul(st.dq, base.qRotation);
+
+        if (isHmd) {
+            for (int i = 0; i < 3; i++) headPos[i] = out.vecPosition[i];
+            headValid = true;
         }
 
         if (st.hasSent) {
@@ -96,11 +108,10 @@ public:
 
 private:
     struct State {
-        bool init = false;
         bool overridden = false;
-        bool glitching = false;
         bool hasSent = false;
-        Clock::time_point nextToggle{};
+        bool controller = false;
+        bool seeded = false;
         Clock::time_point nextJitter{};
         Clock::time_point lastSend{};
         double dp[3] = {0, 0, 0};
@@ -111,6 +122,8 @@ private:
     DeviceStateCommandSender& sender;
     std::mt19937 rng;
     std::unordered_map<uint32_t, State> states;
+    double headPos[3] = {0, 0, 0};
+    bool headValid = false;
 
     double uni(double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); }
 
@@ -130,13 +143,29 @@ private:
         return r;
     }
 
+    void randomUnit(double& x, double& y, double& z) {
+        double len = 0;
+        do {
+            x = uni(-1, 1); y = uni(-1, 1); z = uni(-1, 1);
+            len = std::sqrt(x * x + y * y + z * z);
+        } while (len < 0.05 || len > 1.0);
+        x /= len; y /= len; z /= len;
+    }
+
     void randomize(State& st) {
-        for (int i = 0; i < 3; i++) st.dp[i] = uni(-POS_MAX_METERS, POS_MAX_METERS);
-        double ax = uni(-1, 1), ay = uni(-1, 1), az = uni(-1, 1);
-        double len = std::sqrt(ax * ax + ay * ay + az * az);
-        if (len < 1e-6) { ax = 0; ay = 1; az = 0; len = 1; }
-        ax /= len; ay /= len; az /= len;
-        double ang = uni(-ROT_MAX_DEGREES, ROT_MAX_DEGREES) * 3.14159265358979 / 180.0;
+        if (st.controller) {
+            double x, y, z;
+            randomUnit(x, y, z);
+            y *= CTRL_VERTICAL_SCALE;
+            double r = uni(CTRL_RADIUS_MIN_METERS, CTRL_RADIUS_MAX_METERS);
+            st.dp[0] = x * r; st.dp[1] = y * r; st.dp[2] = z * r;
+        } else {
+            for (int i = 0; i < 3; i++) st.dp[i] = uni(-HMD_POS_MAX_METERS, HMD_POS_MAX_METERS);
+        }
+        double ax, ay, az;
+        randomUnit(ax, ay, az);
+        double maxDeg = st.controller ? CTRL_ROT_MAX_DEGREES : HMD_ROT_MAX_DEGREES;
+        double ang = uni(-maxDeg, maxDeg) * 3.14159265358979 / 180.0;
         double s = std::sin(ang / 2.0);
         st.dq.w = std::cos(ang / 2.0);
         st.dq.x = ax * s;
@@ -145,25 +174,8 @@ private:
     }
 
     void update(State& st, Clock::time_point now) {
-        if (CONSTANT_GLITCH) {
-            st.glitching = true;
-        } else {
-            if (!st.init) {
-                st.init = true;
-                st.nextToggle = now + secs(uni(QUIET_MIN_SEC, QUIET_MAX_SEC));
-            }
-            if (now >= st.nextToggle) {
-                if (st.glitching) {
-                    st.glitching = false;
-                    st.nextToggle = now + secs(uni(QUIET_MIN_SEC, QUIET_MAX_SEC));
-                } else {
-                    st.glitching = true;
-                    st.nextToggle = now + secs(uni(GLITCH_MIN_SEC, GLITCH_MAX_SEC));
-                    st.nextJitter = now;
-                }
-            }
-        }
-        if (st.glitching && now >= st.nextJitter) {
+        if (!st.seeded || now >= st.nextJitter) {
+            st.seeded = true;
             randomize(st);
             st.nextJitter = now + secs(JITTER_SEC);
         }

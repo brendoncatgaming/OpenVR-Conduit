@@ -23,6 +23,7 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include <cctype>
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -506,7 +507,6 @@ private:
         play.glitch = glitch;
         play.loop = loop;
         play.start = Clock::now();
-        for (auto& kv : states) kv.second.seeded = false;
         enabled = true;
         if (glitch) std::cout << "Glitch mode ON (send 'stop' to end)\n";
     }
